@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { listSessions, getSession, createSession, loadDocument, loadChatMessages, loadAgentPersonas, saveAgentPersonas, saveDocument, loadAgentTasks } from '../lib/session-store'
 import { DOC_TEMPLATES } from '../templates'
 import { supabase } from '../lib/supabase'
@@ -71,6 +71,8 @@ export function useSession({
   const [sessions, setSessions] = useState<Session[]>([])
   const [sessionsLoaded, setSessionsLoaded] = useState(false)
   const [activeAgents, setActiveAgents] = useState<AgentConfig[]>(DEFAULT_AGENT_CONFIGS)
+  // Even reopening the same session must invalidate its previous load.
+  const navigation = useRef(0)
 
   // Load sessions list on mount
   useEffect(() => {
@@ -89,6 +91,7 @@ export function useSession({
   }, [])
 
   const handleSessionSelect = async (session: Session, agents: AgentConfig[]) => {
+    const request = ++navigation.current
     // Reset all session-specific state
     setMessages([])
     setTimeline([])
@@ -119,6 +122,7 @@ export function useSession({
       loadAgentPersonas(session.id).catch(() => []),
       loadAgentTasks(session.id).catch(() => []),
     ])
+    if (request !== navigation.current) return
 
     // Restore tasks
     if (savedTasks.length > 0) {
@@ -174,12 +178,14 @@ export function useSession({
 
     // Reset doc scroll to top
     requestAnimationFrame(() => {
+      if (request !== navigation.current) return
       const docBody = document.querySelector('.doc-body')
       if (docBody) docBody.scrollTop = 0
     })
 
     // Auto-open doc immediately
     setTimeout(() => {
+      if (request !== navigation.current) return
       const newStates: Record<string, AgentState> = {}
       currentAgents.forEach(a => {
         newStates[a.name] = { status: 'reading', inDoc: true }
@@ -249,6 +255,7 @@ export function useSession({
   }
 
   const resetToHome = useCallback(() => {
+    navigation.current++
     setActiveSession(null)
     activeSessionRef.current = null
     setAgentStates({})
@@ -260,30 +267,31 @@ export function useSession({
 
   // URL routing: load session from URL on mount + popstate handling
   useEffect(() => {
-    const match = window.location.pathname.match(/^\/s\/([a-f0-9-]+)$/)
-    if (match) {
-      const sessionId = match[1]
-      getSession(sessionId).then(session => {
-        if (session) handleSessionSelect(session, [])
-      }).catch(() => {
-        history.replaceState(null, '', '/')
-      })
-    }
-
-    const onPopState = () => {
-      window.scrollTo(0, 0)
+    const invalidate = () => ++navigation.current
+    const loadRoute = (initial: boolean) => {
+      const request = invalidate()
       const m = window.location.pathname.match(/^\/s\/([a-f0-9-]+)$/)
       if (m) {
         getSession(m[1]).then(session => {
-          if (session) handleSessionSelect(session, [])
-        }).catch(() => {})
-      } else {
+          if (request === navigation.current && session) handleSessionSelect(session, [])
+        }).catch(() => {
+          if (initial && request === navigation.current) history.replaceState(null, '', '/')
+        })
+      } else if (!initial) {
         setActiveSession(null)
         activeSessionRef.current = null
       }
     }
+    loadRoute(true)
+    const onPopState = () => {
+      window.scrollTo(0, 0)
+      loadRoute(false)
+    }
     window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+    return () => {
+      invalidate()
+      window.removeEventListener('popstate', onPopState)
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync page title
