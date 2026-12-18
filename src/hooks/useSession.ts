@@ -75,38 +75,46 @@ export function useSession({
   const [activeAgents, setActiveAgents] = useState<AgentConfig[]>(DEFAULT_AGENT_CONFIGS)
   // Even reopening the same session must invalidate its previous load.
   const navigation = useRef(0)
-  const pendingTitles = useRef(new Map<string, string>())
+  const listRequest = useRef(0)
+  const pendingTitles = useRef(new Map<string, { title: string; through: number }>())
 
   const renameSession = useCallback((id: string, title: string) => {
-    pendingTitles.current.set(id, title)
+    const edit = { title, through: Infinity }
+    pendingTitles.current.set(id, edit)
     setSessions(rows => rows.map(row => row.id === id ? { ...row, title } : row))
     setActiveSession(current => current?.id === id ? { ...current, title } : current)
-    updateSessionTitle(id, title).catch(err => {
-      if (pendingTitles.current.get(id) === title) pendingTitles.current.delete(id)
+    updateSessionTitle(id, title).then(() => {
+      // Only reads started before acknowledgement can contain the old title.
+      edit.through = listRequest.current
+    }).catch(err => {
+      if (pendingTitles.current.get(id) === edit) pendingTitles.current.delete(id)
       console.error('[App] updateSessionTitle error:', err)
     })
   }, [setActiveSession])
 
-  // An earlier list request can still return the old title after an edit.
-  const applySessions = useCallback((rows: Session[]) => {
-    setSessions(rows.map(row => {
-      const title = pendingTitles.current.get(row.id)
-      if (title === undefined) return row
-      if (title === row.title) pendingTitles.current.delete(row.id)
-      return { ...row, title }
-    }))
+  const refreshSessions = useCallback(async () => {
+    const request = ++listRequest.current
+    try {
+      const rows = await listSessions()
+      if (request !== listRequest.current) return
+      for (const [id, edit] of pendingTitles.current) {
+        if (request > edit.through) pendingTitles.current.delete(id)
+      }
+      setSessions(rows.map(row => {
+        const edit = pendingTitles.current.get(row.id)
+        return edit ? { ...row, title: edit.title } : row
+      }))
+    } catch (err) {
+      console.error(err)
+    } finally {
+      if (request === listRequest.current) setSessionsLoaded(true)
+    }
   }, [])
 
   // Load sessions list on mount
   useEffect(() => {
-    listSessions()
-      .then(s => { applySessions(s); setSessionsLoaded(true) })
-      .catch(() => setSessionsLoaded(true))
-  }, [applySessions])
-
-  const refreshSessions = useCallback(() => {
-    listSessions().then(applySessions).catch(console.error)
-  }, [applySessions])
+    void refreshSessions()
+  }, [refreshSessions])
 
   const navigateToSession = useCallback((session: Session) => {
     history.pushState({ sessionId: session.id }, '', `/s/${session.id}`)
@@ -135,7 +143,7 @@ export function useSession({
     ])
     if (request !== navigation.current) return
 
-    const title = pendingTitles.current.get(session.id)
+    const title = pendingTitles.current.get(session.id)?.title
     if (title !== undefined) session = { ...session, title }
 
     // Reset all session-specific state
