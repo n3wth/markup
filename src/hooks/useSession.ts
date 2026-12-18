@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { listSessions, getSession, createSession, loadDocument, loadChatMessages, loadAgentPersonas, saveAgentPersonas, saveDocument, loadAgentTasks } from '../lib/session-store'
+import { listSessions, getSession, createSession, loadDocument, loadChatMessages, loadAgentPersonas, saveAgentPersonas, saveDocument, loadAgentTasks, updateSessionTitle } from '../lib/session-store'
 import { DOC_TEMPLATES } from '../templates'
 import { supabase } from '../lib/supabase'
 import { DEFAULT_PERSONAS } from '../agent'
@@ -75,17 +75,38 @@ export function useSession({
   const [activeAgents, setActiveAgents] = useState<AgentConfig[]>(DEFAULT_AGENT_CONFIGS)
   // Even reopening the same session must invalidate its previous load.
   const navigation = useRef(0)
+  const pendingTitles = useRef(new Map<string, string>())
+
+  const renameSession = useCallback((id: string, title: string) => {
+    pendingTitles.current.set(id, title)
+    setSessions(rows => rows.map(row => row.id === id ? { ...row, title } : row))
+    setActiveSession(current => current?.id === id ? { ...current, title } : current)
+    updateSessionTitle(id, title).catch(err => {
+      if (pendingTitles.current.get(id) === title) pendingTitles.current.delete(id)
+      console.error('[App] updateSessionTitle error:', err)
+    })
+  }, [setActiveSession])
+
+  // An earlier list request can still return the old title after an edit.
+  const applySessions = useCallback((rows: Session[]) => {
+    setSessions(rows.map(row => {
+      const title = pendingTitles.current.get(row.id)
+      if (title === undefined) return row
+      if (title === row.title) pendingTitles.current.delete(row.id)
+      return { ...row, title }
+    }))
+  }, [])
 
   // Load sessions list on mount
   useEffect(() => {
     listSessions()
-      .then(s => { setSessions(s); setSessionsLoaded(true) })
+      .then(s => { applySessions(s); setSessionsLoaded(true) })
       .catch(() => setSessionsLoaded(true))
-  }, [])
+  }, [applySessions])
 
   const refreshSessions = useCallback(() => {
-    listSessions().then(setSessions).catch(console.error)
-  }, [])
+    listSessions().then(applySessions).catch(console.error)
+  }, [applySessions])
 
   const navigateToSession = useCallback((session: Session) => {
     history.pushState({ sessionId: session.id }, '', `/s/${session.id}`)
@@ -113,6 +134,9 @@ export function useSession({
       loadAgentTasks(session.id).catch(() => []),
     ])
     if (request !== navigation.current) return
+
+    const title = pendingTitles.current.get(session.id)
+    if (title !== undefined) session = { ...session, title }
 
     // Reset all session-specific state
     setMessages([])
@@ -306,6 +330,7 @@ export function useSession({
   return {
     sessions,
     setSessions,
+    renameSession,
     sessionsLoaded,
     activeAgents,
     setActiveAgents,

@@ -15,7 +15,7 @@ import type { GoogleDocFile } from './TemplatePickerModal'
 const ExperimentControls = lazy(() => import('./ExperimentControls').then(m => ({ default: m.ExperimentControls })))
 const KeyboardShortcutsModal = lazy(() => import('./components/KeyboardShortcutsModal').then(m => ({ default: m.KeyboardShortcutsModal })))
 const UpdatePasswordModal = lazy(() => import('./components/UpdatePasswordModal').then(m => ({ default: m.UpdatePasswordModal })))
-import { updateSessionTitle, saveChatMessage, saveAgentTasks, updateAgentTask, subscribeToDocument, subscribeToPresence, loadProjects } from './lib/session-store'
+import { saveChatMessage, saveAgentTasks, updateAgentTask, subscribeToDocument, subscribeToPresence, loadProjects } from './lib/session-store'
 import { identify, events } from './lib/analytics'
 import { claimReferralCode, PENDING_REF_STORAGE_KEY, readRefParam } from './lib/referrals'
 import { TamboProvider } from '@tambo-ai/react'
@@ -150,7 +150,7 @@ function App() {
 
   // Session state hook -- owns activeSession/messages/tasks/agentStates +
   // their setters and mirror refs. Called first so useMarkupEditor can
-  // consume activeSessionRef/setActiveSession directly.
+  // consume activeSessionRef directly.
   const {
     activeSession, setActiveSession, activeSessionRef,
     messages, setMessages, messagesRef,
@@ -164,7 +164,7 @@ function App() {
     orchestratorRef,
     setSaveStatus,
     activeSessionRef,
-    setActiveSession,
+    onTitleChange: (id, title) => renameSession(id, title),
     toast,
     docSaveDebounceMs: DOC_SAVE_DEBOUNCE_MS,
     docEditReactDebounceMs: DOC_EDIT_REACT_DEBOUNCE_MS,
@@ -188,7 +188,7 @@ function App() {
   // Session flow hook -- owns hydration, URL routing, template picking.
   // Reads/writes session state via the refs + setters from useSessionState.
   const {
-    sessions, setSessions, sessionsLoaded,
+    sessions, setSessions, sessionsLoaded, renameSession,
     activeAgents, setActiveAgents,
     handleSessionSelect, handleTemplatePick, handleGoogleImport,
     resetToHome,
@@ -266,8 +266,7 @@ function App() {
     setAgentStates,
     setTimeline,
     setMessages,
-    setSessions,
-    setActiveSession,
+    renameSession,
     orchestratorRef,
     experimentSettings,
     tasksRef,
@@ -557,11 +556,7 @@ function App() {
           onSelect={(session: Session) => { handleSessionSelect(session, []); setMobileSidebarOpen(false) }}
           onNewDoc={() => { setShowTemplatePicker(true); setMobileSidebarOpen(false) }}
           onDelete={(id) => { setSessions(s => s.filter(x => x.id !== id)); if (activeSession?.id === id) resetToHome() }}
-          onRename={(id, title) => {
-            updateSessionTitle(id, title).catch(console.error)
-            setSessions(s => s.map(x => x.id === id ? { ...x, title } : x))
-            if (activeSession?.id === id) setActiveSession(s => s ? { ...s, title } : s)
-          }}
+          onRename={renameSession}
           onCollapse={() => {
             if (isMobile) setMobileSidebarOpen(false)
             else setSidebarCollapsed(v => !v)
