@@ -159,7 +159,7 @@ function App() {
   } = useSessionState()
 
   // Editor hook owns the Tiptap instance, extensions, save debounce, and user-edit detection.
-  const { editor, editorRef, lastDocSnapshot } = useMarkupEditor({
+  const { editor, editorRef, lastDocSnapshot, pendingDocuments } = useMarkupEditor({
     isViewMode,
     orchestratorRef,
     setSaveStatus,
@@ -206,7 +206,8 @@ function App() {
     orchestratorRef,
     messagesRef,
     setTasks,
-    suppressDocHydrateRef,
+    suppressDocHydrateRef: isViewMode ? suppressDocHydrateRef : undefined,
+    pendingDocuments,
   })
 
   // Task callbacks (must be after useSession for activeSessionRef)
