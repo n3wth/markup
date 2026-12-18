@@ -1,30 +1,30 @@
-# Collab — Ambient AI Companions for Real-Time Collaboration
+# markup
 
-> A prototype workspace where personal AI agents work *alongside* humans in shared documents and chat — visible, transparent, and collaborating with each other in real time.
+> A collaborative writing prototype where AI agents review your drafts and edit the document with you.
 
 **By [Oliver Newth](https://github.com/n3wth) (n3wth).**
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue?logo=typescript)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite)](https://vitejs.dev/)
+[![Vite](https://img.shields.io/badge/Vite-7-646CFF?logo=vite)](https://vite.dev/)
 [![Tiptap](https://img.shields.io/badge/Tiptap-3-1A1A1A?logo=tiptap)](https://tiptap.dev/)
-[![Gemini](https://img.shields.io/badge/Gemini-2.5_Flash-4285F4?logo=google)](https://deepmind.google/technologies/gemini/)
+[![Gemini 3 Flash](https://img.shields.io/badge/Gemini-3_Flash-4285F4?logo=google)](https://ai.google.dev/gemini-api/docs/models/gemini-3-flash-preview)
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-000?logo=vercel)](https://vercel.com/)
 
 ---
 
 ## What Is This?
 
-Collab explores a new paradigm: **AI agents as ambient collaborators**, not just assistants. Instead of chatting with a single AI in a sidebar, you work in a shared space where your agents are *present* — you can see their cursors, watch them think, and observe them edit documents in real time.
+I built markup to see what happens when reviewers can work directly in a draft. Give them a product brief, a technical spec, or a proposal. You can watch their cursors move through the text, ask questions in chat, and see each edit as they make it.
 
-The demo centers on two AI personas editing a shared project proposal together with a human team:
+For example, ask Aiden to outline how a feature works, then ask Nova what a first-time user might find confusing. These are the two default agents. You can also bring in Lex for a legal perspective or Mira for design feedback.
 
 | Agent | Avatar | Expertise |
 |-------|--------|-----------|
 | **Aiden** | Animated dark blob (seed 1) | Technical architecture, specifications, data models |
 | **Nova** | Animated dark blob (seed 2) | Product strategy, UX design, adoption risks, user journeys |
 
-Both agents are powered by **Google Gemini 2.5 Flash** and coordinate their turns through a shared queue so they never conflict.
+The agents take turns through a shared queue. In production, [`api/gemini.ts`](api/gemini.ts) uses **Gemini 3 Flash** (`gemini-3-flash-preview`). The local Vite server handles the same route with a different model configured in [`vite.config.ts`](vite.config.ts).
 
 ---
 
@@ -55,30 +55,30 @@ Both agents are powered by **Google Gemini 2.5 Flash** and coordinate their turn
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#dbeafe', 'primaryTextColor': '#1a1a2e', 'primaryBorderColor': '#2563eb', 'lineColor': '#64748b' }}}%%
 graph TD
-    subgraph Browser["🌐 Browser — React SPA"]
-        CP["💬 Chat Panel<br/>Message bubbles · Status chips · Input"]
-        DP["📝 Document Panel<br/>Tiptap editor + AgentCursors<br/>cursors · thoughts · selections"]
+    subgraph Browser["Browser — React SPA"]
+        CP["Chat Panel<br/>Message bubbles · Status chips · Input"]
+        DP["Document Panel<br/>Tiptap editor + AgentCursors<br/>cursors · thoughts · selections"]
 
         CP & DP --> App
 
-        App["⚛️ App.tsx — State<br/>docOpen · aiden / nova · messages#91;#93;"]
+        App["App.tsx — State<br/>docOpen · aiden / nova · messages#91;#93;"]
 
         App --> Orch
 
-        Orch["🎯 orchestrator.ts<br/>Turn queue &amp; coordination<br/>Triggers: doc-opened · user-message · agent-tagged"]
+        Orch["orchestrator.ts<br/>Turn queue &amp; coordination<br/>Triggers: doc-opened · user-message · agent-tagged"]
 
         Orch --> Agent
         Orch --> Actions
 
-        Agent["🤖 agent.ts — askAgent#40;#41;<br/>Prompts · Rate limit · JSON repair"]
-        Actions["⚡ agent-actions.ts — executeAction#40;#41;<br/>insert · replace · read · chat · editor lock"]
+        Agent["agent.ts — askAgent#40;#41;<br/>Prompts · Rate limit · JSON repair"]
+        Actions["agent-actions.ts — executeAction#40;#41;<br/>insert · replace · read · chat · editor lock"]
     end
 
-    Agent -- "🔒 HTTPS" --> Proxy
+    Agent -- "HTTPS" --> Proxy
     Proxy --> Gemini
 
-    Proxy["🔀 /api/gemini.ts<br/>Vercel serverless proxy — hides API key"]
-    Gemini["✨ Gemini 2.5 Flash<br/>Google AI API — LLM reasoning"]
+    Proxy["/api/gemini.ts<br/>Vercel serverless proxy — hides API key"]
+    Gemini["Gemini 3 Flash<br/>Production text model"]
 
     classDef ui fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#1e3a5f
     classDef state fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#3b1f6e
@@ -121,40 +121,40 @@ graph TD
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#dbeafe', 'primaryTextColor': '#1a1a2e', 'primaryBorderColor': '#2563eb', 'lineColor': '#64748b' }}}%%
 flowchart TD
-    A(["👤 User sends message"]):::input --> B["⚛️ App.tsx"]:::state
-    B --> C["🎯 Orchestrator"]:::orch
-    C --> D{"🔍 Detect trigger type"}:::decision
+    A(["User sends message"]):::input --> B["App.tsx"]:::state
+    B --> C["Orchestrator"]:::orch
+    C --> D{"Detect trigger type"}:::decision
 
-    D -- "📂 doc-opened" --> E["Enqueue both agents<br/>with initial instructions"]:::trigger
-    D -- "💬 user-message" --> F["Clear queue, detect @mention<br/>and enqueue relevant agent"]:::trigger
-    D -- "🏷️ agent-tagged" --> G["Limited back-and-forth<br/>max 2 tags"]:::trigger
+    D -- "doc-opened" --> E["Enqueue both agents<br/>with initial instructions"]:::trigger
+    D -- "user-message" --> F["Clear queue, detect @mention<br/>and enqueue relevant agent"]:::trigger
+    D -- "agent-tagged" --> G["Limited back-and-forth<br/>max 2 tags"]:::trigger
 
-    E --> H["⚙️ processQueue#40;#41;"]:::process
+    E --> H["processQueue#40;#41;"]:::process
     F --> H
     G --> H
 
-    H --> I["🤖 askAgent#40;params#41;"]:::agent
-    I --> J["📋 Build prompt<br/>• Persona injection<br/>• Doc text ≤ 2 000 chars<br/>• Chat history — last 6<br/>• Recent changes context"]:::agent
-    J --> K["📡 POST /api/gemini"]:::api
-    K --> L["✨ Gemini 2.5 Flash"]:::gemini
-    L --> M["🔧 Parse JSON response<br/>with repair on truncation"]:::process
+    H --> I["askAgent#40;params#41;"]:::agent
+    I --> J["Build prompt<br/>• Persona injection<br/>• Doc text ≤ 2 000 chars<br/>• Chat history — last 6<br/>• Recent changes context"]:::agent
+    J --> K["POST /api/gemini"]:::api
+    K --> L["Gemini 3 Flash in production"]:::gemini
+    L --> M["Parse JSON response<br/>with repair on truncation"]:::process
 
-    M -- "📝 insert" --> N["🔒 Acquire lock<br/>Insert at end / heading<br/>char-by-char"]:::action
-    M -- "✏️ replace" --> O["🔒 Acquire lock<br/>Find &amp; replace<br/>char-by-char"]:::action
-    M -- "👁️ read" --> P["Highlight text<br/>Show thought bubble<br/>3.5 s"]:::action
+    M -- "insert" --> N["Acquire lock<br/>Insert at end / heading<br/>char-by-char"]:::action
+    M -- "replace" --> O["Acquire lock<br/>Find &amp; replace<br/>char-by-char"]:::action
+    M -- "read" --> P["Highlight text<br/>Show thought bubble<br/>3.5 s"]:::action
 
-    N --> Q(["✅ Turn complete"]):::done
+    N --> Q(["Turn complete"]):::done
     O --> Q
     P --> Q
 
-    Q --> R{"📝 Was doc edited?"}:::decision
-    R -- "Yes" --> S["📨 Enqueue other<br/>agent to react"]:::trigger
+    Q --> R{"Was doc edited?"}:::decision
+    R -- "Yes" --> S["Enqueue other<br/>agent to react"]:::trigger
     R -- "No" --> T["Continue queue"]:::process
 
-    S --> U{"🔢 Autonomous turn cap?<br/>max 3 per agent / session"}:::decision
+    S --> U{"Autonomous turn cap?<br/>max 3 per agent / session"}:::decision
     T --> U
-    U -- "Yes" --> V["🛑 Stop auto turns"]:::stop
-    U -- "No" --> W["▶️ Next turn"]:::next
+    U -- "Yes" --> V["Stop auto turns"]:::stop
+    U -- "No" --> W["Next turn"]:::next
 
     classDef input fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a5f
     classDef state fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#3b1f6e
@@ -189,9 +189,9 @@ flowchart TD
 sequenceDiagram
     autonumber
 
-    participant A as 🔵 Aiden · Technical
-    participant O as 🎯 Orchestrator
-    participant N as 🟠 Nova · Product
+    participant A as Aiden · Technical
+    participant O as Orchestrator
+    participant N as Nova · Product
 
     A->>O: Inserts "Technical Architecture" section
     activate O
@@ -213,7 +213,7 @@ sequenceDiagram
     A->>O: Responds
     deactivate A
 
-    Note over A,N: 🔄 Tag limit prevents infinite loops — MAX_AGENT_TAGS = 2
+    Note over A,N: Tag limit prevents infinite loops — MAX_AGENT_TAGS = 2
 ```
 
 ### Rate Limiting & Reliability
@@ -223,12 +223,12 @@ sequenceDiagram
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#f1f5f9', 'primaryTextColor': '#1a1a2e', 'primaryBorderColor': '#475569', 'lineColor': '#64748b' }}}%%
 flowchart LR
-    subgraph rl["⏱️ Rate Limiter"]
+    subgraph rl["Rate Limiter"]
         direction TB
-        A["🔄 Min interval — 7 000 ms between calls"]:::config
-        B["🔁 Max retries — 3 attempts per request"]:::config
-        C["📈 Backoff on 429:<br/>5 s → 10 s → 20 s → 40 s → 60 s"]:::warn
-        D["🛑 3 consecutive errors → 30 s cool-down"]:::error
+        A["Min interval — 7 000 ms between calls"]:::config
+        B["Max retries — 3 attempts per request"]:::config
+        C["Backoff on 429:<br/>5 s → 10 s → 20 s → 40 s → 60 s"]:::warn
+        D["3 consecutive errors → 30 s cool-down"]:::error
         A ~~~ B ~~~ C ~~~ D
     end
 
@@ -239,7 +239,7 @@ flowchart LR
     style rl fill:#f8fafc,stroke:#475569,stroke-width:2px,color:#1e293b
 ```
 
-The 7-second minimum interval keeps usage safely below the free-tier limit of ~10 RPM.
+The client spaces requests at least seven seconds apart by default.
 
 ---
 
@@ -247,9 +247,9 @@ The 7-second minimum interval keeps usage safely below the free-tier limit of ~1
 
 ### Prerequisites
 
-- **Node.js** 18 or later
+- **Node.js** 22.12.0 (the version in [`.nvmrc`](.nvmrc))
 - **npm** 9 or later
-- A **[Google AI Studio](https://aistudio.google.com/app/apikey)** API key (free tier works)
+- A **[Google AI Studio](https://aistudio.google.com/app/apikey)** API key and a Supabase project with the [migrations](supabase/migrations/) applied
 
 ### 1. Install dependencies
 
@@ -264,11 +264,13 @@ npm install
 Create a `.env.local` file in the project root:
 
 ```env
-# Used by the server-side proxy (never exposed to the client)
+# Keep the Gemini key on the server. Vite exposes the two Supabase settings to the browser.
 GEMINI_API_KEY=your_gemini_api_key_here
+VITE_SUPABASE_URL=your_supabase_project_url
+VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
 
-> **Note:** The API key is only read server-side by the `/api/gemini` proxy. It is never bundled into the client.
+> Use `GEMINI_API_KEY` without a `VITE_` prefix so the server key stays out of the browser bundle.
 
 ### 3. Start the dev server
 
@@ -292,7 +294,7 @@ Open **http://localhost:5173** in your browser.
 ## Project Structure
 
 ```
-collab/
+markup/
 ├── api/
 │   └── gemini.ts           # Vercel serverless proxy — hides Gemini key in prod
 │
@@ -400,17 +402,17 @@ The client in production will call `/api/gemini` (the serverless proxy) instead 
 sequenceDiagram
     autonumber
 
-    participant B as 🌐 Browser
-    participant V as 🔀 Vercel Function<br/>(api/gemini.ts)
-    participant G as ✨ Gemini API
+    participant B as Browser
+    participant V as Vercel Function<br/>(api/gemini.ts)
+    participant G as Gemini API
 
     B->>+V: POST /api/gemini
-    Note over V: 🔑 Reads process.env.GEMINI_API_KEY
+    Note over V: Reads process.env.GEMINI_API_KEY
     V->>+G: POST with API key
     G-->>-V: Response
     V-->>-B: JSON response
 
-    Note over B,G: 🔒 API key never exposed to the browser
+    Note over B,G: API key never exposed to the browser
 ```
 
 ---
@@ -422,8 +424,8 @@ sequenceDiagram
 | UI Framework | React | 19.2 |
 | Language | TypeScript | 5.9 |
 | Build Tool | Vite | 7.3 |
-| Rich Text Editor | Tiptap | 3.20 |
-| AI Model | Gemini 2.5 Flash | — |
+| Rich Text Editor | Tiptap | 3.22 |
+| Production text model | Gemini 3 Flash | `gemini-3-flash-preview` |
 | Serverless Hosting | Vercel | — |
 | Agent avatars | BlobAvatar (simplex-noise) | Custom canvas blobs |
 
@@ -435,7 +437,7 @@ sequenceDiagram
 |---------|-------------|------------|
 | Gemini API key | In `.env.local` (loaded by dev server only) | In Vercel env var (server-side only) |
 | Key exposure | Not in client bundle; proxy reads env | Hidden behind serverless proxy |
-| Request validation | None | None (add auth if needed) |
+| Request validation | Checks JSON and a required prompt | Validates the request schema and caps prompt length |
 
 > For a production deployment with multiple users, add authentication to `/api/gemini` to prevent key abuse.
 
@@ -443,12 +445,9 @@ sequenceDiagram
 
 ## Known Limitations
 
-- **No persistence** — All state is lost on page refresh
-- **Single document** — One hardcoded proposal; no multi-doc support
-- **Fixed agents** — Only Aiden and Nova; personas are hardcoded
-- **Single session** — No real multi-user collaboration (everyone sees the same local state)
+- **Persistence** depends on a configured Supabase project.
 - **Rate limited** — 7 s between API calls; interactions can feel slow
-- **Autonomous turn cap** — Max 3 autonomous turns per agent per session (cost control)
+- **Autonomous turns** stop when an agent reaches its configured turn limit.
 - **Mobile unfriendly** — Fixed-width layout assumes a desktop viewport
 
 ---
@@ -461,4 +460,4 @@ sequenceDiagram
 
 ## License
 
-MIT — see [LICENSE](LICENSE) for details.
+MIT.
