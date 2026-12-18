@@ -161,6 +161,36 @@ it('preserves an edited title when a stale session list arrives during navigatio
   expect(activeSessionRef.current?.title).toBe('new A')
 })
 
+it('ignores an older list after a newer list confirms a rename', async () => {
+  const { select, setContent, setSessions } = useTestSession()
+  vi.mocked(loadDocument).mockResolvedValueOnce('A').mockResolvedValueOnce('B').mockResolvedValueOnce('C')
+  await select('a')
+  setContent('new A')
+  let finish!: (rows: Session[]) => void
+  vi.mocked(listSessions).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await select('b')
+  await vi.advanceTimersByTimeAsync(2100)
+  vi.mocked(listSessions).mockResolvedValueOnce([{ id: 'a', title: 'new A' } as Session])
+  await select('c')
+  finish([{ id: 'a', title: 'A' } as Session])
+  await Promise.resolve()
+  expect(setSessions).toHaveBeenLastCalledWith([{ id: 'a', title: 'new A' }])
+})
+
+it('accepts a rename from another tab on a refresh started after the write', async () => {
+  const { select, setContent, setSessions, handleSessionSelect, activeSessionRef } = useTestSession()
+  vi.mocked(loadDocument).mockResolvedValueOnce('A').mockResolvedValueOnce('B').mockResolvedValueOnce('new A')
+  await select('a')
+  setContent('new A')
+  await vi.advanceTimersByTimeAsync(2100)
+  const remote = { id: 'a', title: 'other tab' } as Session
+  vi.mocked(listSessions).mockResolvedValueOnce([remote])
+  await select('b')
+  expect(setSessions).toHaveBeenLastCalledWith([remote])
+  await handleSessionSelect(remote, [])
+  expect(activeSessionRef.current?.title).toBe('other tab')
+})
+
 it('debounces per document and restores pending edits on a quick return', async () => {
   const { select, setContent } = useTestSession()
   vi.mocked(loadDocument).mockResolvedValueOnce('A').mockResolvedValueOnce('B')
