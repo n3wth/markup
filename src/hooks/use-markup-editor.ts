@@ -6,7 +6,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import { AgentCursors } from '../agent-cursor'
 import { DocMinimap } from '../doc-minimap'
-import { saveDocument, updateSessionTitle, publishDocumentEdit, closeDocumentBroadcast, publishPresence, closePresenceBroadcast } from '../lib/session-store'
+import { saveDocument, publishDocumentEdit, closeDocumentBroadcast, publishPresence, closePresenceBroadcast } from '../lib/session-store'
 import type { Session } from '../types'
 import type { createOrchestrator } from '../orchestrator'
 
@@ -51,8 +51,7 @@ export interface UseMarkupEditorOptions {
   setSaveStatus: React.Dispatch<React.SetStateAction<'saved' | 'saving' | 'idle'>>
   /** Capture the owner of each edit before the debounce starts. */
   activeSessionRef: React.RefObject<Session | null>
-  /** Session state setter — called when the doc's H1 changes. */
-  setActiveSession: React.Dispatch<React.SetStateAction<Session | null>>
+  onTitleChange: (sessionId: string, title: string) => void
   /** Toast surface for user-facing save errors. */
   toast: (opts: { type: 'error'; message: string }) => void
   /** Debounce before persisting to Supabase after a keystroke. */
@@ -88,14 +87,7 @@ export interface UseMarkupEditorResult {
  * Owns the Tiptap editor instance, its extensions, and the debounced save /
  * user-edit detection loop that used to live inline in App.tsx.
  *
- * It emits the editor plus refs that other hooks (useSession,
- * useOrchestratorWiring) need to reach into. Session, messaging, and task callbacks
- * are intentionally *not* threaded through here — those belong in sibling
- * hooks.
- *
- * `activeSessionRef` and `setActiveSession` are passed directly — they are
- * owned by `useSessionState`, which is called before this hook so the refs
- * are live by the time the editor mounts.
+ * Session titles are synchronized by useSession, including background saves.
  */
 export function useMarkupEditor(options: UseMarkupEditorOptions): UseMarkupEditorResult {
   const {
@@ -103,7 +95,7 @@ export function useMarkupEditor(options: UseMarkupEditorOptions): UseMarkupEdito
     orchestratorRef,
     setSaveStatus,
     activeSessionRef,
-    setActiveSession,
+    onTitleChange,
     toast,
     docSaveDebounceMs,
     docEditReactDebounceMs,
@@ -219,10 +211,7 @@ export function useMarkupEditor(options: UseMarkupEditorOptions): UseMarkupEdito
         const h1 = json.content?.find(n => n.type === 'heading' && n.attrs?.level === 1)
         const h1Text = h1?.content?.map(c => c.text || '').join('') || ''
         if (h1Text && h1Text !== session.title) {
-          setActiveSession(s => s?.id === session.id ? { ...s, title: h1Text } : s)
-          updateSessionTitle(session.id, h1Text).catch(err =>
-            console.error('[App] updateSessionTitle error:', err)
-          )
+          onTitleChange(session.id, h1Text)
         }
       }, docSaveDebounceMs)
       const draft = { html, timer, writing: previous?.writing }

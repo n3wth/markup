@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/react'
 import type { Session } from '../types'
 import { useSession } from '../hooks/useSession'
 import { useMarkupEditor } from '../hooks/use-markup-editor'
-import { getSession, loadDocument, saveDocument, updateSessionTitle } from '../lib/session-store'
+import { getSession, listSessions, loadDocument, saveDocument, updateSessionTitle } from '../lib/session-store'
 
 vi.mock('@tiptap/react', () => ({
   useEditor: ({ onUpdate }: { onUpdate: (event: { editor: Editor }) => void }) => {
@@ -28,19 +28,25 @@ vi.mock('@tiptap/react', () => ({
 vi.mock('../agent-cursor', () => ({ AgentCursors: {} }))
 vi.mock('../doc-minimap', () => ({ DocMinimap: { configure: vi.fn() } }))
 
+const cleanups = vi.hoisted(() => new Set<() => void>())
+
 vi.mock('react', () => ({
   useState: (value: unknown) => [value, vi.fn()],
   useRef: (current: unknown) => ({ current }),
   useCallback: (callback: unknown) => callback,
-  useEffect: (effect: () => void) => effect(),
+  useEffect: (effect: () => void | (() => void)) => {
+    const cleanup = effect()
+    if (cleanup) cleanups.add(cleanup)
+  },
 }))
 vi.mock('../lib/session-store', () => ({
-  listSessions: async () => [],
+  listSessions: vi.fn().mockResolvedValue([]),
   getSession: vi.fn(),
   loadDocument: vi.fn(),
   saveDocument: vi.fn().mockResolvedValue(undefined),
   updateSessionTitle: vi.fn().mockResolvedValue(undefined),
   publishDocumentEdit: vi.fn(),
+  closeDocumentBroadcast: vi.fn(),
   loadChatMessages: async () => [],
   loadAgentTasks: async () => [],
   loadAgentPersonas: async () => [],
@@ -55,18 +61,19 @@ vi.mock('../lib/agent-presets', () => ({ AGENT_PRESETS: [] }))
 function useTestSession(pathname = '/') {
   vi.useFakeTimers()
   vi.stubGlobal('document', { title: '' })
-  vi.stubGlobal('window', { location: { pathname }, scrollTo: vi.fn(), addEventListener: vi.fn(), setTimeout })
+  const events = new EventTarget()
+  vi.stubGlobal('window', Object.assign(events, { location: { pathname }, scrollTo: vi.fn(), setTimeout }))
   vi.stubGlobal('history', { pushState: vi.fn() })
   vi.stubGlobal('requestAnimationFrame', vi.fn())
   const activeSessionRef = { current: null as Session | null }
   const { editor, lastDocSnapshot, pendingDocuments } = useMarkupEditor({
-    isViewMode: false, activeSessionRef, setActiveSession: vi.fn(), setSaveStatus: vi.fn(),
+    isViewMode: false, activeSessionRef, onTitleChange: (id, title) => renameSession(id, title), setSaveStatus: vi.fn(),
     orchestratorRef: { current: null }, toast: vi.fn(), docSaveDebounceMs: 2000,
     docEditReactDebounceMs: 500, savedStatusFadeMs: 1000,
   })
   const setContent = vi.mocked(editor!.commands.setContent)
   const trigger = vi.fn()
-  const { handleSessionSelect, resetToHome } = useSession({
+  const { handleSessionSelect, resetToHome, setSessions, renameSession } = useSession({
     editor, activeSession: null, activeSessionRef, setActiveSession: vi.fn(),
     setMessages: vi.fn(), setTimeline: vi.fn(), setAgentStates: vi.fn(), setSaveStatus: vi.fn(),
     lastDocSnapshot, pendingDocuments, lastProcessedMsg: { current: 0 },
@@ -74,7 +81,12 @@ function useTestSession(pathname = '/') {
     messagesRef: { current: [] },
   })
   const select = (id: string) => handleSessionSelect({ id, template: 'blank' } as Session, [])
-  return { select, resetToHome, setContent, trigger }
+  return { select, resetToHome, setContent, trigger, setSessions, activeSessionRef, handleSessionSelect }
+}
+
+function unmount() {
+  cleanups.forEach(cleanup => cleanup())
+  cleanups.clear()
 }
 
 it('keeps edits and title with A when Back interrupts B and route lookup is slow', async () => {
@@ -85,9 +97,7 @@ it('keeps edits and title with A when Back interrupts B and route lookup is slow
   const loading = select('b')
   vi.mocked(getSession).mockReturnValueOnce(new Promise(() => {}))
   window.location.pathname = '/s/a'
-  const [, back] = vi.mocked(window.addEventListener).mock.calls.find(([name]) => name === 'popstate')!
-  if (typeof back !== 'function') throw new Error('Missing popstate handler')
-  back(new Event('popstate'))
+  window.dispatchEvent(new Event('popstate'))
   await loading
   await vi.advanceTimersByTimeAsync(2100)
   expect(vi.mocked(saveDocument).mock.calls).toEqual([['a', 'edited A']])
@@ -95,9 +105,60 @@ it('keeps edits and title with A when Back interrupts B and route lookup is slow
 })
 
 afterEach(() => {
+  unmount()
+  vi.mocked(loadDocument).mockReset()
+  vi.mocked(getSession).mockReset()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it.each(['unmount', 'popstate'])('ignores an outstanding load after %s', async reason => {
+  const { select, setContent, trigger } = useTestSession()
+  let resolve!: (html: string) => void
+  vi.mocked(loadDocument).mockReturnValueOnce(new Promise(done => { resolve = done }))
+  const loading = select('a')
+  if (reason === 'unmount') unmount()
+  else window.dispatchEvent(new Event('popstate'))
+  resolve('A')
+  await loading
+  vi.runAllTimers()
+  expect(setContent).not.toHaveBeenCalled()
+  expect(trigger).not.toHaveBeenCalled()
+})
+
+it('updates the sidebar title after a background save without resaving on reopen', async () => {
+  const { select, setContent, setSessions, activeSessionRef, handleSessionSelect } = useTestSession()
+  vi.mocked(loadDocument).mockResolvedValueOnce('A').mockResolvedValueOnce('B').mockResolvedValueOnce('new A')
+  await select('a')
+  setContent('new A')
+  await select('b')
+  await vi.advanceTimersByTimeAsync(2100)
+  expect(activeSessionRef.current?.id).toBe('b')
+  const update = vi.mocked(setSessions).mock.lastCall?.[0]
+  if (typeof update !== 'function') throw new Error('Missing sidebar title update')
+  const sidebar = update([{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }] as Session[])
+  expect(sidebar.map(s => s.title)).toEqual(['new A', 'B'])
+  await handleSessionSelect(sidebar[0], [])
+  await vi.advanceTimersByTimeAsync(2100)
+  expect(activeSessionRef.current?.title).toBe('new A')
+  expect(saveDocument).toHaveBeenCalledTimes(1)
+})
+
+it('preserves an edited title when a stale session list arrives during navigation', async () => {
+  const { select, setContent, setSessions, activeSessionRef } = useTestSession()
+  vi.mocked(loadDocument).mockResolvedValueOnce('A').mockResolvedValueOnce('B').mockResolvedValueOnce('new A')
+  await select('a')
+  setContent('new A')
+  let finish!: (rows: Session[]) => void
+  vi.mocked(listSessions).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await select('b')
+  await vi.advanceTimersByTimeAsync(2100)
+  finish([{ id: 'a', title: 'A' } as Session])
+  await Promise.resolve()
+  expect(setSessions).toHaveBeenLastCalledWith([{ id: 'a', title: 'new A' }])
+  await select('a')
+  expect(activeSessionRef.current?.title).toBe('new A')
 })
 
 it('debounces per document and restores pending edits on a quick return', async () => {

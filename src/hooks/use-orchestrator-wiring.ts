@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { createOrchestrator } from '../orchestrator'
-import { saveChatMessage, updateSessionTitle } from '../lib/session-store'
+import { saveChatMessage } from '../lib/session-store'
 import { events } from '../lib/analytics'
 import type {
   AgentConfig,
@@ -40,8 +40,7 @@ export interface UseOrchestratorWiringOptions {
   setAgentStates: React.Dispatch<React.SetStateAction<Record<string, AgentState>>>
   setTimeline: React.Dispatch<React.SetStateAction<TimelineEntry[]>>
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>
-  setSessions: React.Dispatch<React.SetStateAction<Session[]>>
-  setActiveSession: React.Dispatch<React.SetStateAction<Session | null>>
+  renameSession: (id: string, title: string) => void
   experimentSettings?: ExperimentSettings
   tasksRef: React.RefObject<AgentTask[]>
   onTaskAction?: (agent: string, action: TaskActionPayload) => void
@@ -103,8 +102,7 @@ export function useOrchestratorWiring(
     setAgentStates,
     setTimeline,
     setMessages,
-    setSessions,
-    setActiveSession,
+    renameSession,
     experimentSettings,
     tasksRef,
     onTaskAction,
@@ -198,11 +196,7 @@ export function useOrchestratorWiring(
       },
       onRenameSession: (title) => {
         const session = activeSessionRef.current
-        if (session) {
-          updateSessionTitle(session.id, title).catch(console.error)
-          setSessions(s => s.map(x => x.id === session.id ? { ...x, title } : x))
-          setActiveSession(s => s ? { ...s, title } : s)
-        }
+        if (session) renameSession(session.id, title)
       },
       projectId: activeSessionRef.current?.project_id ?? undefined,
       sessionId: activeSessionRef.current?.id,
@@ -237,8 +231,7 @@ export function useOrchestratorWiring(
     setAgentStates,
     setTimeline,
     setMessages,
-    setSessions,
-    setActiveSession,
+    renameSession,
     experimentSettings,
     tasksRef,
     setRateLimitHint,

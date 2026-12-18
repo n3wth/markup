@@ -278,7 +278,7 @@ VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 npm run dev
 ```
 
-Open **http://localhost:5173** in your browser.
+Open **http://localhost:5173** in your browser. Sign in before drafting anything you want to keep. On localhost you can try the editor without signing in, but refreshing the page can erase that work.
 
 ### 4. Try it out
 
@@ -445,7 +445,7 @@ sequenceDiagram
 
 ## Known Limitations
 
-- **Persistence** depends on a configured Supabase project.
+- **Persistence** requires a configured Supabase project and a signed-in user. The [ownership policies](supabase/migrations/003_user_ownership.sql) require a user ID for writes. If session creation fails on localhost, the editor falls back to an in-memory session that disappears on refresh.
 - **Rate limited** — 7 s between API calls; interactions can feel slow
 - **Autonomous turns** stop when an agent reaches its configured turn limit.
 - **Mobile unfriendly** — Fixed-width layout assumes a desktop viewport
