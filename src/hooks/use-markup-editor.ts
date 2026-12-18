@@ -49,10 +49,7 @@ export interface UseMarkupEditorOptions {
   orchestratorRef: React.RefObject<ReturnType<typeof createOrchestrator> | null>
   /** Called when the save lifecycle transitions (saving → saved → idle). */
   setSaveStatus: React.Dispatch<React.SetStateAction<'saved' | 'saving' | 'idle'>>
-  /**
-   * Mirror ref of `activeSession`, read at debounce-fire time so the save
-   * callback always sees the latest session without restaging the editor.
-   */
+  /** Capture the owner of each edit before the debounce starts. */
   activeSessionRef: React.RefObject<Session | null>
   /** Session state setter — called when the doc's H1 changes. */
   setActiveSession: React.Dispatch<React.SetStateAction<Session | null>>
@@ -70,6 +67,12 @@ export interface UseMarkupEditorOptions {
   userName?: string | null
 }
 
+interface PendingDocument {
+  html: string
+  timer: number
+  writing?: Promise<void>
+}
+
 export interface UseMarkupEditorResult {
   /** Tiptap editor instance (null on first render). */
   editor: Editor | null
@@ -77,14 +80,15 @@ export interface UseMarkupEditorResult {
   editorRef: React.RefObject<Editor | null>
   /** Last observed plain-text snapshot; shared with useSession so hydration can seed it. */
   lastDocSnapshot: React.MutableRefObject<string>
+  /** A quick return to a session must see edits still waiting for persistence. */
+  pendingDocuments: React.RefObject<ReadonlyMap<string, PendingDocument>>
 }
 
 /**
  * Owns the Tiptap editor instance, its extensions, and the debounced save /
  * user-edit detection loop that used to live inline in App.tsx.
  *
- * The hook's surface is deliberately minimal: it emits the editor plus two
- * refs (`editorRef`, `lastDocSnapshot`) that other hooks (useSession,
+ * It emits the editor plus refs that other hooks (useSession,
  * useOrchestratorWiring) need to reach into. Session, messaging, and task callbacks
  * are intentionally *not* threaded through here — those belong in sibling
  * hooks.
@@ -113,7 +117,7 @@ export function useMarkupEditor(options: UseMarkupEditorOptions): UseMarkupEdito
   const presenceUserId = userId ?? 'local'
 
   const editorRef = useRef<Editor | null>(null)
-  const docSaveTimer = useRef<number | null>(null)
+  const pendingDocuments = useRef(new Map<string, PendingDocument>())
   const docEditTimer = useRef<number | null>(null)
   const savedStatusTimer = useRef<number | null>(null)
   const lastDocSnapshot = useRef('')
@@ -153,71 +157,80 @@ export function useMarkupEditor(options: UseMarkupEditorOptions): UseMarkupEdito
       },
     },
     onUpdate: ({ editor: ed }) => {
-      // Spectators never write. Initial loadDocument()/template hydration
-      // still fires onUpdate (no emitUpdate:false there), and without this
-      // guard a delayed Realtime delivery could cause a view-mode client to
-      // save an older snapshot back over newer author edits.
-      if (isViewMode) return
+      const session = activeSessionRef.current
+      if (isViewMode || !session) return
+      const html = ed.getHTML()
       // Throttled realtime broadcast to spectators. Runs ahead of the 2s
       // save debounce so connected viewers follow the author live.
-      const broadcastSession = activeSessionRef.current
-      if (broadcastSession) {
-        const html = ed.getHTML()
-        if (html !== broadcastLastSentHtml.current) {
-          broadcastPendingHtml.current = html
-          broadcastSessionId.current = broadcastSession.id
-          const now = Date.now()
-          const elapsed = now - broadcastLastFireMs.current
-          const fire = () => {
-            const sid = broadcastSessionId.current
-            const pending = broadcastPendingHtml.current
-            broadcastTimer.current = null
-            broadcastPendingHtml.current = null
-            if (sid && pending !== null && pending !== broadcastLastSentHtml.current) {
-              publishDocumentEdit(sid, pending)
-              broadcastLastSentHtml.current = pending
-              broadcastLastFireMs.current = Date.now()
-            }
+      if (html !== broadcastLastSentHtml.current) {
+        broadcastPendingHtml.current = html
+        broadcastSessionId.current = session.id
+        const now = Date.now()
+        const elapsed = now - broadcastLastFireMs.current
+        const fire = () => {
+          const sid = broadcastSessionId.current
+          const pending = broadcastPendingHtml.current
+          broadcastTimer.current = null
+          broadcastPendingHtml.current = null
+          if (sid && pending !== null && pending !== broadcastLastSentHtml.current) {
+            publishDocumentEdit(sid, pending)
+            broadcastLastSentHtml.current = pending
+            broadcastLastFireMs.current = Date.now()
           }
-          if (elapsed >= DOC_BROADCAST_THROTTLE_MS) {
-            // Leading-edge send: first edit after a quiet period goes now.
-            if (broadcastTimer.current) { clearTimeout(broadcastTimer.current); broadcastTimer.current = null }
-            fire()
-          } else if (broadcastTimer.current === null) {
-            // Trailing-edge coalesce: within the throttle window, schedule
-            // one send at the window boundary with the latest HTML.
-            broadcastTimer.current = window.setTimeout(fire, DOC_BROADCAST_THROTTLE_MS - elapsed)
-          }
+        }
+        if (elapsed >= DOC_BROADCAST_THROTTLE_MS) {
+          // Leading-edge send: first edit after a quiet period goes now.
+          if (broadcastTimer.current) { clearTimeout(broadcastTimer.current); broadcastTimer.current = null }
+          fire()
+        } else if (broadcastTimer.current === null) {
+          // Trailing-edge coalesce: within the throttle window, schedule
+          // one send at the window boundary with the latest HTML.
+          broadcastTimer.current = window.setTimeout(fire, DOC_BROADCAST_THROTTLE_MS - elapsed)
         }
       }
-      // Debounced save to Supabase
-      if (docSaveTimer.current) clearTimeout(docSaveTimer.current)
-      docSaveTimer.current = window.setTimeout(() => {
-        setSaveStatus('saving')
-        const session = activeSessionRef.current
-        if (session) {
-          saveDocument(session.id, ed.getHTML())
-            .then(() => {
-              setSaveStatus('saved')
-              if (savedStatusTimer.current) clearTimeout(savedStatusTimer.current)
-              savedStatusTimer.current = window.setTimeout(() => setSaveStatus('idle'), savedStatusFadeMs)
-            })
-            .catch(err => { console.error('[App] saveDocument error:', err); setSaveStatus('idle'); toast({ type: 'error', message: 'Failed to save document' }) })
-          // Sync title from first H1
-          const json = ed.getJSON() as JSONContent
-          const h1 = json.content?.find(n => n.type === 'heading' && n.attrs?.level === 1)
-          const h1Text = h1?.content?.map(c => c.text || '').join('') || ''
-          if (h1Text && h1Text !== session.title) {
-            setActiveSession(s => s ? { ...s, title: h1Text } : s)
-            updateSessionTitle(session.id, h1Text).catch(err =>
-              console.error('[App] updateSessionTitle error:', err)
-            )
-          }
+      // A different document may occupy the same editor when this timer fires.
+      const doc = ed.state.doc
+      const pending = pendingDocuments.current
+      const previous = pending.get(session.id)
+      clearTimeout(previous?.timer)
+      const isActive = () => activeSessionRef.current?.id === session.id
+      const timer = window.setTimeout(async () => {
+        // Never let an older in-flight write finish after the newer snapshot.
+        await draft.writing
+        if (pending.get(session.id) !== draft) return
+        if (isActive()) setSaveStatus('saving')
+        draft.writing = saveDocument(session.id, html)
+          .then(() => {
+            if (pending.get(session.id) !== draft) return
+            pending.delete(session.id)
+            if (!isActive()) return
+            setSaveStatus('saved')
+            if (savedStatusTimer.current) clearTimeout(savedStatusTimer.current)
+            savedStatusTimer.current = window.setTimeout(() => {
+              if (isActive() && !pending.has(session.id)) setSaveStatus('idle')
+            }, savedStatusFadeMs)
+          })
+          .catch(err => {
+            console.error('[App] saveDocument error:', err)
+            if (isActive()) setSaveStatus('idle')
+            toast({ type: 'error', message: 'Failed to save document' })
+          })
+        const json = doc.toJSON() as JSONContent
+        const h1 = json.content?.find(n => n.type === 'heading' && n.attrs?.level === 1)
+        const h1Text = h1?.content?.map(c => c.text || '').join('') || ''
+        if (h1Text && h1Text !== session.title) {
+          setActiveSession(s => s?.id === session.id ? { ...s, title: h1Text } : s)
+          updateSessionTitle(session.id, h1Text).catch(err =>
+            console.error('[App] updateSessionTitle error:', err)
+          )
         }
       }, docSaveDebounceMs)
+      const draft = { html, timer, writing: previous?.writing }
+      pending.set(session.id, draft)
       // Detect user typing in doc
       if (docEditTimer.current) clearTimeout(docEditTimer.current)
       docEditTimer.current = window.setTimeout(() => {
+        if (!isActive()) return
         const currentText = ed.getText()
         const prev = lastDocSnapshot.current
         if (!prev) { lastDocSnapshot.current = currentText; return }
@@ -279,8 +292,11 @@ export function useMarkupEditor(options: UseMarkupEditorOptions): UseMarkupEdito
   }, [editor])
 
   useEffect(() => {
+    const pending = pendingDocuments.current
     return () => {
-      if (docSaveTimer.current) clearTimeout(docSaveTimer.current)
+      for (const { timer } of pending.values()) clearTimeout(timer)
+      pending.clear()
+      if (savedStatusTimer.current) clearTimeout(savedStatusTimer.current)
       if (docEditTimer.current) clearTimeout(docEditTimer.current)
       if (broadcastTimer.current) clearTimeout(broadcastTimer.current)
       if (presenceTimer.current) clearTimeout(presenceTimer.current)
@@ -291,5 +307,5 @@ export function useMarkupEditor(options: UseMarkupEditorOptions): UseMarkupEdito
     }
   }, [])
 
-  return { editor, editorRef, lastDocSnapshot }
+  return { editor, editorRef, lastDocSnapshot, pendingDocuments }
 }

@@ -39,6 +39,7 @@ interface UseSessionOptions {
   setAgentStates: React.Dispatch<React.SetStateAction<Record<string, AgentState>>>
   setSaveStatus: React.Dispatch<React.SetStateAction<'saved' | 'saving' | 'idle'>>
   lastDocSnapshot: React.MutableRefObject<string>
+  pendingDocuments: React.RefObject<ReadonlyMap<string, { html: string }>>
   lastProcessedMsg: React.MutableRefObject<number>
   orchestratorRef: React.RefObject<ReturnType<typeof import('../orchestrator').createOrchestrator> | null>
   messagesRef: React.RefObject<Message[]>
@@ -62,6 +63,7 @@ export function useSession({
   setAgentStates,
   setSaveStatus,
   lastDocSnapshot: lastDocSnapshotRef,
+  pendingDocuments,
   lastProcessedMsg: lastProcessedMsgRef,
   orchestratorRef,
   messagesRef,
@@ -92,37 +94,37 @@ export function useSession({
 
   const handleSessionSelect = async (session: Session, agents: AgentConfig[]) => {
     const request = ++navigation.current
+    if (window.location.pathname !== `/s/${session.id}`) navigateToSession(session)
+
+    // Spectators subscribe immediately. Authors keep the old editor paired
+    // with its owner until the replacement document is ready to install.
+    if (suppressDocHydrateRef) {
+      suppressDocHydrateRef.current = false
+      setActiveSession(session)
+      activeSessionRef.current = session
+    } else if (activeSessionRef.current?.id === session.id) {
+      return
+    }
+
+    const [savedDoc, savedMessages, savedPersonas, savedTasks] = await Promise.all([
+      pendingDocuments.current.get(session.id)?.html ?? loadDocument(session.id).catch(() => null),
+      loadChatMessages(session.id).catch(() => []),
+      loadAgentPersonas(session.id).catch(() => []),
+      loadAgentTasks(session.id).catch(() => []),
+    ])
+    if (request !== navigation.current) return
+
     // Reset all session-specific state
     setMessages([])
     setTimeline([])
     setAgentStates({})
     setSaveStatus('idle')
     lastProcessedMsgRef.current = 0
-    // Reset spectator hydrate-suppress flag on session switch so the new
-    // session's loadDocument snapshot always hydrates the editor first.
-    if (suppressDocHydrateRef) suppressDocHydrateRef.current = false
     setTasks?.([])  // Reset tasks on session switch
 
     setActiveSession(session)
     activeSessionRef.current = session
     events.sessionOpened(session.id, session.template)
-    // Update URL
-    if (window.location.pathname !== `/s/${session.id}`) {
-      navigateToSession(session)
-    }
-    // Apply starter agents if provided
-    if (agents.length > 0) {
-      setActiveAgents(agents)
-    }
-
-    // Load existing doc + messages + agent personas from Supabase
-    const [savedDoc, savedMessages, savedPersonas, savedTasks] = await Promise.all([
-      loadDocument(session.id).catch(() => null),
-      loadChatMessages(session.id).catch(() => []),
-      loadAgentPersonas(session.id).catch(() => []),
-      loadAgentTasks(session.id).catch(() => []),
-    ])
-    if (request !== navigation.current) return
 
     // Restore tasks
     if (savedTasks.length > 0) {
@@ -156,7 +158,7 @@ export function useSession({
     if (suppressDocHydrateRef?.current) {
       // no-op: keep whatever Realtime just applied
     } else if (savedDoc && editor) {
-      editor.commands.setContent(savedDoc)
+      editor.commands.setContent(savedDoc, { emitUpdate: false })
     } else {
       const template = DOC_TEMPLATES[session.template]
       if (template && editor) {
