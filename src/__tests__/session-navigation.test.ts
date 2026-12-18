@@ -73,7 +73,7 @@ function useTestSession(pathname = '/') {
   })
   const setContent = vi.mocked(editor!.commands.setContent)
   const trigger = vi.fn()
-  const { handleSessionSelect, resetToHome, setSessions, renameSession } = useSession({
+  const { handleSessionSelect, resetToHome, setSessions, renameSession, refreshSessions } = useSession({
     editor, activeSession: null, activeSessionRef, setActiveSession: vi.fn(),
     setMessages: vi.fn(), setTimeline: vi.fn(), setAgentStates: vi.fn(), setSaveStatus: vi.fn(),
     lastDocSnapshot, pendingDocuments, lastProcessedMsg: { current: 0 },
@@ -81,7 +81,7 @@ function useTestSession(pathname = '/') {
     messagesRef: { current: [] },
   })
   const select = (id: string) => handleSessionSelect({ id, template: 'blank' } as Session, [])
-  return { select, resetToHome, setContent, trigger, setSessions, activeSessionRef, handleSessionSelect }
+  return { select, resetToHome, setContent, trigger, setSessions, activeSessionRef, handleSessionSelect, refreshSessions }
 }
 
 function unmount() {
@@ -159,6 +159,25 @@ it('preserves an edited title when a stale session list arrives during navigatio
   expect(setSessions).toHaveBeenLastCalledWith([{ id: 'a', title: 'new A' }])
   await select('a')
   expect(activeSessionRef.current?.title).toBe('new A')
+})
+
+it('accepts a newer server title after save even if an older list arrives last', async () => {
+  const { select, setContent, setSessions, activeSessionRef, handleSessionSelect, refreshSessions } = useTestSession()
+  vi.mocked(loadDocument).mockResolvedValueOnce('A').mockResolvedValueOnce('B').mockResolvedValueOnce('new A')
+  await select('a')
+  setContent('new A')
+  let finish!: (rows: Session[]) => void
+  vi.mocked(listSessions).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await select('b')
+  await vi.advanceTimersByTimeAsync(2100)
+  const remote = { id: 'a', title: 'Renamed in another tab' } as Session
+  vi.mocked(listSessions).mockResolvedValueOnce([remote])
+  await refreshSessions()
+  finish([{ id: 'a', title: 'A' } as Session])
+  await Promise.resolve()
+  expect(setSessions).toHaveBeenLastCalledWith([remote])
+  await handleSessionSelect(remote, [])
+  expect(activeSessionRef.current?.title).toBe(remote.title)
 })
 
 it('debounces per document and restores pending edits on a quick return', async () => {
